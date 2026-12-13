@@ -85,7 +85,7 @@ fun SignInScreen(
                 .padding(vertical = 32.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Sacred Jyotish Header Icon
+            // Sacred AstroVeda Header Icon
             Box(
                 modifier = Modifier
                     .size(72.dp)
@@ -103,7 +103,7 @@ fun SignInScreen(
             ) {
                 Icon(
                     imageVector = Icons.Default.AutoAwesome,
-                    contentDescription = "Vedic Astrology Icon",
+                    contentDescription = "AstroVeda AI Icon",
                     tint = MysticGold,
                     modifier = Modifier.size(40.dp)
                 )
@@ -112,7 +112,7 @@ fun SignInScreen(
             Spacer(modifier = Modifier.height(12.dp))
 
             Text(
-                text = "Jyotish AI",
+                text = "AstroVeda AI",
                 color = MysticGold,
                 fontSize = 26.sp,
                 fontWeight = FontWeight.ExtraBold,
@@ -120,7 +120,7 @@ fun SignInScreen(
             )
 
             Text(
-                text = "Vedic Kundli & AI Astrologer Devi Priya",
+                text = "Accurate Astrology. Intelligent Guidance. Your Language.",
                 color = TextSilver,
                 fontSize = 13.sp,
                 textAlign = TextAlign.Center
@@ -420,7 +420,7 @@ fun SignInScreen(
                             )
                         } else {
                             Text(
-                                text = if (selectedAuthTab == 0) "Log In to Jyotish AI" else "Create Free Account",
+                                text = if (selectedAuthTab == 0) "Log In to AstroVeda AI" else "Create Free Account",
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.Bold
                             )

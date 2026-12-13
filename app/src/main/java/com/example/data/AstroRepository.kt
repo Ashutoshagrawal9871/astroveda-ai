@@ -183,29 +183,8 @@ class AstroRepository(private val dao: AstroDao) {
             lng = lng
         ) ?: return "Unable to calculate Kundli. Please ensure birth date and time format are correct."
 
-        val prompt = if (language == "hi") {
-            "कृपया मेरे जन्म विवरण (जन्म तिथि: $birthDate, जन्म समय: $birthTime, स्थान: $birthPlace, लग्न: ${kundli.lagnaSignName}, चंद्र राशि: ${kundli.rashiSignName}, नक्षत्र: ${kundli.nakshatra}, वर्तमान महादशा: ${kundli.currentMahadasha}) के आधार पर आज का सटीक और व्यक्तिगत दैनिक राशिफल प्रदान करें। इसमें सामान्य दिनचर्या, करियर/धन, प्रेम/संबंध, स्वास्थ्य और आज का सरल वैदिक उपाय (मंत्र/रंग) शामिल करें।"
-        } else {
-            "Please provide a personalized daily Vedic horoscope reading based on my saved birth details (Birth Date: $birthDate, Birth Time: $birthTime, Birth Place: $birthPlace, Ascendant/Lagna: ${kundli.lagnaSignName}, Moon Sign/Rashi: ${kundli.rashiSignName}, Nakshatra: ${kundli.nakshatra}, Current Mahadasha: ${kundli.currentMahadasha}). Include sections for: 1. Cosmic Weather of the Day, 2. Career & Finance, 3. Love & Family, 4. Health & Energy, and 5. Today's Vedic Remedy, Lucky Color, and Mantra."
-        }
-
-        val rawReading = try {
-            com.example.ai.GeminiService.consultAstrologer(
-                userMessage = prompt,
-                kundli = kundli,
-                chatHistory = emptyList(),
-                language = language,
-                isVoiceOrVideo = false
-            )
-        } catch (_: Exception) {
-            ""
-        }
-
-        val reading = if (rawReading.isNotBlank()) {
-            rawReading
-        } else {
-            com.example.astro.VedicEngine.formatDailyHoroscopeReading(kundli, language)
-        }
+        // Deterministic chart-based daily horoscope (does not consume paid AI chat credits)
+        val reading = com.example.astro.VedicEngine.formatDailyHoroscopeReading(kundli, language)
 
         // Cache the reading for (profileId, today, language)
         dailyReadingCache[cacheKey] = reading

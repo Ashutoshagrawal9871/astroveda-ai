@@ -59,8 +59,15 @@ class AstroViewModel(application: Application) : AndroidViewModel(application) {
     private val _isSendingChat = MutableStateFlow(false)
     val isSendingChat: StateFlow<Boolean> = _isSendingChat.asStateFlow()
 
-    private val _language = MutableStateFlow("en")
+    private val langPrefs = application.getSharedPreferences("astroveda_lang_prefs", android.content.Context.MODE_PRIVATE)
+
+    private val _language = MutableStateFlow(langPrefs.getString("preferred_language", "en") ?: "en")
     val language: StateFlow<String> = _language.asStateFlow()
+
+    private val _hasSelectedLanguage = MutableStateFlow(langPrefs.getBoolean("has_selected_language", false))
+    val hasSelectedLanguage: StateFlow<Boolean> = _hasSelectedLanguage.asStateFlow()
+
+    private var _aiMemoryEnabled: Boolean = true
 
     init {
         // Initialize Firebase Authentication
@@ -239,6 +246,7 @@ class AstroViewModel(application: Application) : AndroidViewModel(application) {
     fun sendChatMessage(text: String) {
         viewModelScope.launch {
             if (_isSendingChat.value) return@launch
+            if (!billingState.value.canSendChat) return@launch
             _isSendingChat.value = true
 
             val currentP = primaryProfile.value
@@ -376,6 +384,7 @@ class AstroViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setAiMemory(enabled: Boolean) {
+        _aiMemoryEnabled = enabled
         viewModelScope.launch {
             repository.setAiMemory(enabled)
             val user = AuthManager.currentUser.value
@@ -394,8 +403,14 @@ class AstroViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun setLanguage(lang: String) {
+    fun setLanguage(lang: String, markSelected: Boolean = true) {
         _language.value = lang
+        langPrefs.edit().putString("preferred_language", lang).apply {
+            if (markSelected) putBoolean("has_selected_language", true)
+        }.apply()
+        if (markSelected) {
+            _hasSelectedLanguage.value = true
+        }
         viewModelScope.launch {
             repository.setLanguage(lang)
             val user = AuthManager.currentUser.value
@@ -407,7 +422,7 @@ class AstroViewModel(application: Application) : AndroidViewModel(application) {
                         displayName = user.displayName ?: "Seeker",
                         photoUrl = user.photoUrl?.toString(),
                         preferredLanguage = lang,
-                        aiMemoryEnabled = true
+                        aiMemoryEnabled = _aiMemoryEnabled
                     )
                 )
             }

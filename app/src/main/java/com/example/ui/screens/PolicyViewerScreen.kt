@@ -169,8 +169,8 @@ fun PolicyViewerScreen(
                 title = "9. Kundli, profiles and support",
                 content = """
                     • Approximate/unknown birth times are supported with explanatory guidance on how Lagna/House calculations are affected.
-                    • Support Contact: support@jyotishai.com
-                    • Corporate Entity: Jyotish AI Technologies Private Limited, New Delhi, India.
+                    • Support Contact: support@astrovedaai.com
+                    • Product Brand: AstroVeda AI Technologies, New Delhi, India.
                 """.trimIndent()
             )
 

@@ -58,7 +58,13 @@ fun TodayScreen(
     var isLoading by remember { mutableStateOf(false) }
     var isSavedToBookmarks by remember { mutableStateOf(false) }
 
-    val panchang: PanchangData = remember { VedicEngine.getTodayPanchang() }
+    val panchang: PanchangData = remember(currentProfile?.birthPlace, currentProfile?.lat, currentProfile?.lng) {
+        val city = currentProfile?.birthPlace?.let { com.example.astro.LocationTimezoneResolver.findCity(it) }
+        val lat = currentProfile?.lat?.takeIf { kotlin.math.abs(it) > 1e-4 } ?: city?.latitude ?: 28.6139
+        val lng = currentProfile?.lng?.takeIf { kotlin.math.abs(it) > 1e-4 } ?: city?.longitude ?: 77.2090
+        val tzId = city?.timeZoneId ?: "Asia/Kolkata"
+        VedicEngine.getTodayPanchang(lat = lat, lng = lng, timeZoneId = tzId)
+    }
 
     val todayFormatted = remember {
         SimpleDateFormat("EEEE, dd MMMM yyyy", Locale.getDefault()).format(Date())
@@ -444,8 +450,8 @@ fun TodayScreen(
                                             onClick = {
                                                 val shareIntent = Intent(Intent.ACTION_SEND).apply {
                                                     type = "text/plain"
-                                                    putExtra(Intent.EXTRA_SUBJECT, "My Daily Vedic Blueprint • Astroveda AI")
-                                                    putExtra(Intent.EXTRA_TEXT, "✨ Daily Vedic Insight for $todayFormatted (${kundli?.rashiSignName ?: "Vedic"}):\n\n$readingContent\n\n🪐 Astroveda AI")
+                                                    putExtra(Intent.EXTRA_SUBJECT, "My Daily Vedic Blueprint • AstroVeda AI")
+                                                    putExtra(Intent.EXTRA_TEXT, "✨ Daily Vedic Insight for $todayFormatted (${kundli?.rashiSignName ?: "Vedic"}):\n\n$readingContent\n\n🪐 AstroVeda AI")
                                                 }
                                                 context.startActivity(Intent.createChooser(shareIntent, "Share Daily Insight"))
                                             },

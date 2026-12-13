@@ -32,13 +32,13 @@ data class UserBalance(
         get() = isSubscriptionActive || voiceMinutesRemaining > 0
 
     /**
-     * Ad policy: Non-subscribers see a brief ad banner once every 5 minutes.
+     * Ad policy: Non-subscribers see a brief ad banner at most once every 15 minutes.
      * Active subscribers are 100% ad-free.
      */
     fun shouldShowInterstitialAd(): Boolean {
         if (isAdFree || isSubscriptionActive) return false
-        val fiveMinutesMs = 5 * 60 * 1000L
-        return (System.currentTimeMillis() - lastAdTimestamp) > fiveMinutesMs
+        val fifteenMinutesMs = 15 * 60 * 1000L
+        return (System.currentTimeMillis() - lastAdTimestamp) > fifteenMinutesMs
     }
 }
 

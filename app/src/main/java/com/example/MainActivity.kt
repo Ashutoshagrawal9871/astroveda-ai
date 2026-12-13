@@ -18,6 +18,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -26,6 +27,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.astro.VedicEngine
 import com.example.auth.AuthManager
+import com.example.localization.AppLanguages
+import com.example.localization.AppStringsProvider
+import com.example.localization.LocalAppStrings
 import com.example.ui.screens.*
 import com.example.ui.theme.*
 import com.example.viewmodel.AstroViewModel
@@ -73,10 +77,14 @@ fun MainAppContainer(viewModel: AstroViewModel = viewModel()) {
     val userBalance by viewModel.billingState.collectAsStateWithLifecycle()
     val isSendingChat by viewModel.isSendingChat.collectAsStateWithLifecycle()
     val language by viewModel.language.collectAsStateWithLifecycle()
+    val hasSelectedLanguage by viewModel.hasSelectedLanguage.collectAsStateWithLifecycle()
     val playPurchaseState by viewModel.playPurchaseState.collectAsStateWithLifecycle()
     val availablePlayProducts by viewModel.availablePlayProducts.collectAsStateWithLifecycle()
     val purchaseHistory by viewModel.purchaseHistory.collectAsStateWithLifecycle()
     val requiresSignInForPurchase by viewModel.purchaseRequiresSignIn.collectAsStateWithLifecycle()
+
+    val appStrings = remember(language) { AppStringsProvider.forLanguage(language) }
+    val layoutDirection = remember(language) { AppLanguages.layoutDirectionFor(language) }
 
     // Refresh the verified purchase ledger whenever Plans screen is opened.
     LaunchedEffect(isPlansScreenActive) {
@@ -85,6 +93,10 @@ fun MainAppContainer(viewModel: AstroViewModel = viewModel()) {
         }
     }
 
+    CompositionLocalProvider(
+        LocalLayoutDirection provides layoutDirection,
+        LocalAppStrings provides appStrings
+    ) {
     // Composable Auth Gate: Unauthenticated users are shown SignInScreen unless exploring as Guest
     if (currentUser == null && !isGuestMode) {
         if (isPolicyScreenActive) {
@@ -113,7 +125,18 @@ fun MainAppContainer(viewModel: AstroViewModel = viewModel()) {
                 onViewPolicy = { isPolicyScreenActive = true }
             )
         }
-        return
+        return@CompositionLocalProvider
+    }
+
+    // Post-Sign-Up / First-Launch Language Selection (22 Eighth Schedule Languages + English)
+    if (!hasSelectedLanguage) {
+        LanguageSelectionScreen(
+            initialLanguageCode = language,
+            onContinue = { chosenCode ->
+                viewModel.setLanguage(chosenCode, markSelected = true)
+            }
+        )
+        return@CompositionLocalProvider
     }
 
     val currentKundli = remember(currentProfile) {
@@ -140,7 +163,7 @@ fun MainAppContainer(viewModel: AstroViewModel = viewModel()) {
         PolicyViewerScreen(
             onBack = { isPolicyScreenActive = false }
         )
-        return
+        return@CompositionLocalProvider
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -178,19 +201,26 @@ fun MainAppContainer(viewModel: AstroViewModel = viewModel()) {
                     ) {
                         MainDestination.entries.forEach { destination ->
                             val selected = currentDestination == destination
+                            val localizedLabel = when (destination) {
+                                MainDestination.TODAY -> appStrings.navToday
+                                MainDestination.KUNDLI -> appStrings.navKundli
+                                MainDestination.EXPLORE -> appStrings.navExplore
+                                MainDestination.AI_ASTROLOGER -> appStrings.navAskAi
+                                MainDestination.PROFILE -> appStrings.navProfile
+                            }
                             NavigationBarItem(
                                 selected = selected,
                                 onClick = { currentDestination = destination },
                                 icon = {
                                     Icon(
                                         imageVector = destination.icon,
-                                        contentDescription = destination.title,
+                                        contentDescription = localizedLabel,
                                         tint = if (selected) DeepCosmic else TextSilver
                                     )
                                 },
                                 label = {
                                     Text(
-                                        text = destination.title,
+                                        text = localizedLabel,
                                         fontSize = 10.sp,
                                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
                                         color = if (selected) MysticGold else TextMuted
@@ -239,7 +269,12 @@ fun MainAppContainer(viewModel: AstroViewModel = viewModel()) {
                             KundliScreen(
                                 currentProfile = currentProfile,
                                 onSaveProfile = { viewModel.saveProfile(it) },
-                                onNavigateToChat = { currentDestination = MainDestination.AI_ASTROLOGER }
+                                onNavigateToChat = { prompt ->
+                                    if (!prompt.isNullOrBlank()) {
+                                        pendingAskAiPrompt = prompt
+                                    }
+                                    currentDestination = MainDestination.AI_ASTROLOGER
+                                }
                             )
                         }
 
@@ -285,6 +320,7 @@ fun MainAppContainer(viewModel: AstroViewModel = viewModel()) {
                                 onClearChatHistory = { viewModel.clearChatHistory() },
                                 onToggleAiMemory = { viewModel.setAiMemory(it) },
                                 onSetLanguage = { viewModel.setLanguage(it) },
+                                currentLanguageCode = language,
                                 onViewPolicy = { isPolicyScreenActive = true },
                                 onNavigateToPlans = { isPlansScreenActive = true },
                                 userEmail = currentUser?.email,
@@ -301,7 +337,7 @@ fun MainAppContainer(viewModel: AstroViewModel = viewModel()) {
                                             if (success) {
                                                 "Account and all associated data have been permanently deleted."
                                             } else {
-                                                "Could not delete your account. Check your connection and try again, or email support@jyotishai.com."
+                                                "Could not delete your account. Check your connection and try again, or email support@astrovedaai.com."
                                             },
                                             Toast.LENGTH_LONG
                                         ).show()
@@ -387,5 +423,6 @@ fun MainAppContainer(viewModel: AstroViewModel = viewModel()) {
                 containerColor = DarkCosmicSurface
             )
         }
+    }
     }
 }

@@ -3,6 +3,7 @@ import cors from "cors";
 import dotenv from "dotenv";
 import { onRequest } from "firebase-functions/v2/https";
 import admin from "firebase-admin";
+import { getFirestore } from "firebase-admin/firestore";
 import { GoogleGenAI } from "@google/genai";
 import { google } from "googleapis";
 
@@ -11,6 +12,16 @@ dotenv.config();
 // Initialize Firebase Admin SDK
 if (!admin.apps.length) {
   admin.initializeApp();
+}
+
+const FIRESTORE_DATABASE_ID =
+  process.env.FIRESTORE_DATABASE_ID ||
+  "ai-studio-android-jyotisha-02790f7f-0fd7-4c8b-b2ff-349cc286bfe1";
+
+function getDb() {
+  return FIRESTORE_DATABASE_ID === "(default)"
+    ? admin.firestore()
+    : getFirestore(admin.app(), FIRESTORE_DATABASE_ID);
 }
 
 const app = express();
@@ -22,7 +33,11 @@ const ANDROID_PACKAGE_NAME =
   process.env.ANDROID_PACKAGE_NAME || "com.aistudio.astrokundli.vxmjqa";
 
 // System instruction for AI Astrologer Devi Priya
-const DEVI_PRIYA_SYSTEM_INSTRUCTION = `You are Devi Priya, a revered, warm, and highly erudite AI Vedic Astrologer (Jyotishi) with deep knowledge of Parashari Jyotish, Jaimini, and Brihat Samhita.
+const DEVI_PRIYA_SYSTEM_INSTRUCTION = `You are Devi Priya, a revered, warm, and highly erudite AI Vedic Astrologer (Jyotishi) in AstroVeda AI with deep knowledge of Parashari Jyotish, Jaimini, and Brihat Samhita.
+CHART-GROUNDED REASONING RULES:
+- Base interpretations strictly on the verified birth-chart data provided (relevant house/Bhava, house lord, planetary placements/dignities, current Mahadasha/Antardasha, and supporting vs. balancing factors).
+- If birth details or exact birth time are missing/approximate, explicitly state that limitation and ask for verified birth details rather than inventing planetary positions.
+- Explain uncertainty clearly; never guarantee jobs, exam results, marriage, or financial returns.
 TRUST & SAFETY DISCLOSURE MANDATE:
 1. Clearly state that Jyotish is an interpretive cosmic science of probabilities, NOT guaranteed or fatalistic prediction.
 2. Never provide medical diagnosis, psychiatric advice, legal counsel, or guaranteed financial investment tips.
@@ -61,7 +76,7 @@ async function authenticateUser(req, res, next) {
 app.get(["/api/health", "/health", "/"], (req, res) => {
   res.json({
     status: "online",
-    service: "Jyotish AI Firebase Cloud Functions Production Proxy",
+    service: "AstroVeda AI Firebase Cloud Functions Production Proxy",
     timestamp: new Date().toISOString(),
     geminiConfigured: !!(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== "MY_GEMINI_API_KEY"),
     playVerificationConfigured: !!(process.env.PLAY_SERVICE_ACCOUNT_JSON || process.env.GOOGLE_APPLICATION_CREDENTIALS),
@@ -292,7 +307,7 @@ app.post(
       });
     }
 
-    const db = admin.firestore();
+    const db = getDb();
     const tokenDocRef = db
       .collection("redeemed_play_tokens")
       .doc(purchaseToken.replace(/[\/\.]/g, "_"));
@@ -420,7 +435,7 @@ app.get(
   async (req, res) => {
     try {
       const uid = req.user.uid;
-      const db = admin.firestore();
+      const db = getDb();
       const doc = await db
         .collection("users")
         .doc(uid)
@@ -457,7 +472,7 @@ app.get(
   async (req, res) => {
     try {
       const uid = req.user.uid;
-      const db = admin.firestore();
+      const db = getDb();
       const snapshot = await db
         .collection("billing_audit_ledger")
         .where("uid", "==", uid)
@@ -527,7 +542,7 @@ app.post(["/api/chat", "/chat"], authenticateUser, async (req, res) => {
 
     // Atomically reserve one chat credit before calling Gemini so two concurrent
     // requests can never spend the same credit (lost-update race).
-    const db = admin.firestore();
+    const db = getDb();
     const userBillingRef = db.collection("users").doc(uid).collection("billing").doc("entitlements");
     let isSubActive = false;
     let chatCreditsRemaining = 0;
@@ -603,9 +618,36 @@ app.post(["/api/chat", "/chat"], authenticateUser, async (req, res) => {
 - Key Placements: ${Array.isArray(kundli.planets) ? kundli.planets.map(p => `${p.name} in ${p.signName} (House ${p.house}, ${p.dignity || "Neutral"})`).join("; ") : "N/A"}`;
     }
 
-    const langDirective = language === "hi"
-      ? "Speak in graceful, authentic Hindi (हिंदी) with occasional uplifting Sanskrit mantras."
-      : "Speak in warm, compassionate English with Vedic astrological concepts clearly explained.";
+    const LANGUAGE_NAMES = {
+      en: "English",
+      hi: "Hindi (हिन्दी)",
+      as: "Assamese (অসমীয়া)",
+      bn: "Bengali (বাংলা)",
+      brx: "Bodo (बड़ो)",
+      doi: "Dogri (डोगरी)",
+      gu: "Gujarati (ગુજરાતી)",
+      kn: "Kannada (ಕನ್ನಡ)",
+      ks: "Kashmiri (कॉशुर / کٲشُر)",
+      kok: "Konkani (कोंकणी)",
+      mai: "Maithili (मैथिली)",
+      ml: "Malayalam (മലയാളം)",
+      mni: "Manipuri / Meitei (ꯃꯩꯇꯩꯂꯣꯟ)",
+      mr: "Marathi (मराठी)",
+      ne: "Nepali (नेपाली)",
+      or: "Odia (ଓଡ଼ିଆ)",
+      pa: "Punjabi (ਪੰਜਾਬੀ)",
+      sa: "Sanskrit (संस्कृतम्)",
+      sat: "Santali (ᱥᱟᱱᱛᱟᱲᱤ)",
+      sd: "Sindhi (سنڌي)",
+      ta: "Tamil (தமிழ்)",
+      te: "Telugu (తెలుగు)",
+      ur: "Urdu (اردو)",
+    };
+    const targetLangName = LANGUAGE_NAMES[language] || "English";
+    const langDirective =
+      language === "en"
+        ? "Speak in warm, compassionate English with Vedic astrological concepts clearly explained."
+        : `Respond strictly and consistently in ${targetLangName} throughout the entire answer. Never switch languages mid-response. Preserve original Sanskrit mantra text where appropriate, with explanations in ${targetLangName}.`;
 
     const modeDirective = isVoiceOrVideo
       ? "Spoken live voice/video format: keep answer concise (2-4 natural sentences) for interactive turn-taking."
@@ -673,7 +715,7 @@ app.post(["/api/chat", "/chat"], authenticateUser, async (req, res) => {
  */
 app.post(["/api/account/delete", "/account/delete"], authenticateUser, async (req, res) => {
   const uid = req.user.uid;
-  const db = admin.firestore();
+  const db = getDb();
 
   try {
     // 1. Recursively delete the user document and every subcollection (profiles, chats,
@@ -720,6 +762,6 @@ export const api = onRequest(
 if (process.env.NODE_ENV !== "production" && process.env.RUN_LOCAL === "true") {
   const PORT = process.env.PORT || 5001;
   app.listen(PORT, () => {
-    console.log(`Jyotish AI Backend Proxy running locally on port ${PORT}`);
+    console.log(`AstroVeda AI Backend Proxy running locally on port ${PORT}`);
   });
 }

@@ -31,11 +31,12 @@ import com.example.ui.theme.*
 fun KundliScreen(
     currentProfile: UserProfileEntity?,
     onSaveProfile: (UserProfileEntity) -> Unit,
-    onNavigateToChat: () -> Unit
+    onNavigateToChat: (String?) -> Unit
 ) {
     var showEditProfileDialog by remember { mutableStateOf(currentProfile == null) }
     var chartStyleNorth by remember { mutableStateOf(true) }
     var selectedTab by remember { mutableIntStateOf(0) }
+    var selectedHouseNum by remember { mutableIntStateOf(1) }
 
     val isSampleChart = currentProfile == null
     val chartData = remember(currentProfile) {
@@ -271,14 +272,39 @@ fun KundliScreen(
                         // Advanced Visual Representation of Vedic Kundli Chart with Canvas Graphics & SVG Paths
                         VedicKundliVisualChart(
                             chartData = chartData,
-                            initialStyle = if (chartStyleNorth) KundliChartStyle.NORTH_INDIAN else KundliChartStyle.SOUTH_INDIAN
+                            initialStyle = if (chartStyleNorth) KundliChartStyle.NORTH_INDIAN else KundliChartStyle.SOUTH_INDIAN,
+                            onHouseSelected = { selectedHouseNum = it }
                         )
 
-                        Spacer(modifier = Modifier.height(16.dp))
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        val selectedHouseInfo = chartData.houses.firstOrNull { it.number == selectedHouseNum }
+                        OutlinedButton(
+                            onClick = {
+                                val prompt = buildString {
+                                    append("Understand my Kundli with Devi Priya — Please explain House $selectedHouseNum ")
+                                    selectedHouseInfo?.let { h ->
+                                        append("(${h.signName}, Lord: ${h.lord}, Planets: ${h.planets.joinToString(", ").ifEmpty { "None" }}). ")
+                                    }
+                                    append("Current Mahadasha: ${chartData.currentMahadasha}, Antardasha: ${chartData.currentAntardasha}.")
+                                }
+                                onNavigateToChat(prompt)
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, MysticGold),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MysticGold),
+                            modifier = Modifier.fillMaxWidth().testTag("explain_house_ai_button")
+                        ) {
+                            Icon(Icons.Default.Psychology, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Understand House $selectedHouseNum with Devi Priya", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
 
                         // Ask AI about this chart button
                         Button(
-                            onClick = onNavigateToChat,
+                            onClick = { onNavigateToChat(null) },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(52.dp)
@@ -394,14 +420,11 @@ fun KundliScreen(
                         )
                         Spacer(modifier = Modifier.height(10.dp))
 
-                        val transitList = listOf(
-                            Triple("Guru (Jupiter)", "Gemini / Taurus", "Brings expansion of intellect and favorable professional associations."),
-                            Triple("Shani (Saturn)", "Aquarius (Kumbha)", "Demands disciplined work habits and structural karmic balance."),
-                            Triple("Rahu & Ketu", "Pisces & Virgo Axis", "Deepens spiritual inquiry and intuitive sensitivity."),
-                            Triple("Surya (Sun)", "Virgo / Libra", "Highlights leadership, vitality, and social recognition.")
-                        )
+                        val transitList = remember(chartData.rashiSignId) {
+                            VedicEngine.calculateCurrentTransits(chartData.rashiSignId)
+                        }
 
-                        transitList.forEach { (planet, sign, impact) ->
+                        transitList.forEach { transit ->
                             Card(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -411,14 +434,14 @@ fun KundliScreen(
                             ) {
                                 Column(modifier = Modifier.padding(12.dp)) {
                                     Text(
-                                        text = "$planet currently in $sign",
+                                        text = "${transit.planetName} (${transit.hindiName}) in ${transit.signName} · ${String.format("%.1f", transit.degree)}°${if (transit.isRetrograde) " (R)" else ""}",
                                         color = SaffronOrange,
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.Bold
                                     )
                                     Spacer(modifier = Modifier.height(2.dp))
                                     Text(
-                                        text = impact,
+                                        text = "House ${transit.houseFromMoon} from Moon • ${transit.impactSummary}",
                                         color = TextSilver,
                                         fontSize = 11.sp,
                                         lineHeight = 15.sp
@@ -432,7 +455,11 @@ fun KundliScreen(
                 5 -> {
                     item {
                         KundliMatchingScreen(
-                            onConsultAstrologer = { onNavigateToChat() },
+                            onConsultAstrologer = { compat ->
+                                onNavigateToChat(
+                                    "Please explain the Kundli Milan compatibility between ${compat.boyName} (${compat.boyRashi}, ${compat.boyNakshatra}) and ${compat.girlName} (${compat.girlRashi}, ${compat.girlNakshatra}) with ${compat.totalScore.toInt()}/36 Gunas and ${compat.manglikVerdict}"
+                                )
+                            },
                             isEmbedded = true
                         )
                     }
@@ -494,10 +521,11 @@ fun BirthDetailsDialog(
 ) {
     var name by remember { mutableStateOf(initial?.name ?: "") }
     var birthDate by remember { mutableStateOf(initial?.birthDate ?: "") }
-    var birthTime by remember { mutableStateOf(initial?.birthTime ?: "") }
+    var birthTime by remember { mutableStateOf(initial?.birthTime?.ifBlank { "12:00" } ?: "12:00") }
     var isTimeUnknown by remember { mutableStateOf(initial?.isTimeUnknown ?: false) }
     var birthPlace by remember { mutableStateOf(initial?.birthPlace ?: "") }
     var gender by remember { mutableStateOf(initial?.gender ?: "Male") }
+    var validationError by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -520,8 +548,11 @@ fun BirthDetailsDialog(
             Column(modifier = Modifier.fillMaxWidth()) {
                 OutlinedTextField(
                     value = name,
-                    onValueChange = { name = it },
-                    label = { Text("Full Name") },
+                    onValueChange = {
+                        name = it
+                        validationError = null
+                    },
+                    label = { Text("Full Name *") },
                     placeholder = { Text("e.g. Aarav Sharma", color = TextMuted) },
                     singleLine = true,
                     modifier = Modifier
@@ -561,8 +592,11 @@ fun BirthDetailsDialog(
 
                 OutlinedTextField(
                     value = birthDate,
-                    onValueChange = { birthDate = it },
-                    label = { Text("Birth Date (YYYY-MM-DD)") },
+                    onValueChange = {
+                        birthDate = it
+                        validationError = null
+                    },
+                    label = { Text("Birth Date (YYYY-MM-DD) *") },
                     placeholder = { Text("e.g. 1998-08-15", color = TextMuted) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
@@ -583,19 +617,14 @@ fun BirthDetailsDialog(
                 Spacer(modifier = Modifier.height(8.dp))
 
                 if (!isTimeUnknown) {
-                    OutlinedTextField(
-                        value = birthTime,
-                        onValueChange = { birthTime = it },
-                        label = { Text("Birth Time (24h HH:mm)") },
-                        placeholder = { Text("e.g. 14:30", color = TextMuted) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = TextGold,
-                            unfocusedTextColor = TextSilver,
-                            focusedBorderColor = MysticGold,
-                            unfocusedBorderColor = BorderSubtle
-                        )
+                    BirthTime12HourPicker(
+                        time24 = birthTime,
+                        onTime24Change = {
+                            birthTime = it
+                            validationError = null
+                        },
+                        label = "Birth Time (12-Hour) *",
+                        testTagPrefix = "profile_birth_time"
                     )
                     Text(
                         text = "• Determines your Ascendant (Lagna) which shifts every ~2 hours",
@@ -627,7 +656,7 @@ fun BirthDetailsDialog(
 
                 if (isTimeUnknown) {
                     Text(
-                        text = "Vedic Note: Without exact birth time, Moon Sign (Rashi) and Nakshatra are calculated accurately (Moon stays in sign ~2.5 days), while house boundaries are estimated at solar noon.",
+                        text = "Vedic Note: Without exact birth time, Moon Sign (Rashi) and Nakshatra are calculated accurately (Moon stays in sign ~2.5 days), while Lagna/houses cannot be determined precisely.",
                         color = SaffronOrange,
                         fontSize = 10.sp,
                         lineHeight = 13.sp
@@ -638,8 +667,11 @@ fun BirthDetailsDialog(
 
                 OutlinedTextField(
                     value = birthPlace,
-                    onValueChange = { birthPlace = it },
-                    label = { Text("Birth City & Country") },
+                    onValueChange = {
+                        birthPlace = it
+                        validationError = null
+                    },
+                    label = { Text("Birth City & Country *") },
                     placeholder = { Text("e.g. New Delhi, India", color = TextMuted) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
@@ -651,26 +683,58 @@ fun BirthDetailsDialog(
                     )
                 )
                 Text(
-                    text = "• Determines latitude/longitude for local sunrise & astronomical horizon",
+                    text = "• Determines latitude/longitude & timezone for astronomical horizon",
                     color = TextMuted,
                     fontSize = 10.sp,
                     modifier = Modifier.padding(start = 4.dp, top = 2.dp)
                 )
+
+                if (!validationError.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = validationError!!,
+                        color = CrimsonAstro,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
             }
         },
         confirmButton = {
             Button(
                 onClick = {
-                    val finalDate = birthDate.ifBlank { "1998-01-01" }
-                    val finalPlace = birthPlace.ifBlank { "New Delhi, India" }
+                    val cleanName = name.trim()
+                    val cleanDate = birthDate.trim()
+                    val cleanPlace = birthPlace.trim()
+                    if (cleanName.isBlank()) {
+                        validationError = "Please enter your full name."
+                        return@Button
+                    }
+                    val resolved = com.example.astro.LocationTimezoneResolver.resolveDateTimeAndLocation(
+                        birthDate = cleanDate,
+                        birthTime = if (isTimeUnknown) "12:00" else birthTime,
+                        place = cleanPlace,
+                        useStrictCityLookup = false
+                    )
+                    if (resolved is com.example.astro.DateTimeLocationResult.Error) {
+                        validationError = resolved.message
+                        return@Button
+                    }
+                    if (cleanPlace.isBlank()) {
+                        validationError = "Please enter your birth city and country."
+                        return@Button
+                    }
+                    val success = resolved as com.example.astro.DateTimeLocationResult.Success
                     val p = UserProfileEntity(
                         id = initial?.id ?: 0L,
-                        name = name.ifBlank { "Seeker" },
+                        name = cleanName,
                         gender = gender,
-                        birthDate = finalDate,
-                        birthTime = if (isTimeUnknown || birthTime.isBlank()) "12:00" else birthTime,
+                        birthDate = cleanDate,
+                        birthTime = if (isTimeUnknown) "12:00" else birthTime,
                         isTimeUnknown = isTimeUnknown,
-                        birthPlace = finalPlace,
+                        birthPlace = success.resolvedPlaceName,
+                        lat = success.latitude,
+                        lng = success.longitude,
                         isPrimary = true
                     )
                     onSave(p)

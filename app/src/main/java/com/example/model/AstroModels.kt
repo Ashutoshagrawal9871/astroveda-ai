@@ -35,7 +35,11 @@ data class PlanetPosition(
     val isRetrograde: Boolean = false,
     val dignity: String = "Neutral", // Exalted, Debilitated, Own Sign, Friendly, Neutral, Enemy
     val nakshatra: String = "",
-    val pada: Int = 1
+    val pada: Int = 1,
+    val siderealLongitude: Double = 0.0, // 0.0 to 360.0
+    val speedDegPerDay: Double = 0.0,
+    val aspectedHouses: List<Int> = emptyList(),
+    val isCombust: Boolean = false
 )
 
 data class HouseInfo(
@@ -47,6 +51,16 @@ data class HouseInfo(
     val significations: String
 )
 
+data class AntardashaPeriod(
+    val planet: String,
+    val planetHindi: String,
+    val startDate: String,
+    val endDate: String,
+    val startMillis: Long,
+    val endMillis: Long,
+    val isCurrent: Boolean = false
+)
+
 data class DashaPeriod(
     val planet: String,
     val planetHindi: String,
@@ -54,7 +68,12 @@ data class DashaPeriod(
     val endYear: Int,
     val durationYears: Int,
     val isCurrent: Boolean = false,
-    val currentAntardasha: String = ""
+    val currentAntardasha: String = "",
+    val startDate: String = "",
+    val endDate: String = "",
+    val startMillis: Long = 0L,
+    val endMillis: Long = 0L,
+    val antardashas: List<AntardashaPeriod> = emptyList()
 )
 
 data class KundliChartData(
@@ -76,7 +95,23 @@ data class KundliChartData(
     val currentMahadasha: String,
     val currentAntardasha: String,
     val manglikStatus: String,
-    val accuracyNote: String = ""
+    val accuracyNote: String = "",
+    val ayanamsaUsed: String = "Lahiri (Chitrapaksha)",
+    val ayanamsaDegrees: Double = 23.85,
+    val chartSystem: String = "Whole Sign (Parashari)",
+    val timeZoneId: String = "Asia/Kolkata",
+    val utcInstantStr: String = "",
+    val lagnaDegree: Double = 0.0
+)
+
+data class TransitInfo(
+    val planetName: String,
+    val hindiName: String,
+    val signName: String,
+    val degree: Double,
+    val isRetrograde: Boolean,
+    val houseFromMoon: Int,
+    val impactSummary: String
 )
 
 data class PanchangData(

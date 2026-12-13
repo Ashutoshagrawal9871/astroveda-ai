@@ -36,6 +36,7 @@ fun ProfilePrivacyScreen(
     onClearChatHistory: () -> Unit,
     onToggleAiMemory: (Boolean) -> Unit,
     onSetLanguage: (String) -> Unit,
+    currentLanguageCode: String = "en",
     onViewPolicy: () -> Unit,
     onNavigateToPlans: (() -> Unit)? = null,
     userEmail: String? = null,
@@ -52,7 +53,7 @@ fun ProfilePrivacyScreen(
     var isQuietHoursOn by remember { mutableStateOf(reminderPrefs.isQuietHoursEnabled) }
 
     var aiMemoryEnabled by remember { mutableStateOf(true) }
-    var selectedLanguage by remember { mutableStateOf("en") }
+    var showLanguagePickerDialog by remember { mutableStateOf(false) }
 
     var showDeleteConfirmDialog by remember { mutableStateOf<Long?>(null) }
     var showClearChatDialog by remember { mutableStateOf(false) }
@@ -293,41 +294,43 @@ fun ProfilePrivacyScreen(
                 }
             }
 
-            // Language Preference Selection
+            // Language Preference Selection (22 Official Indian Languages + English)
             item {
+                val activeLang = com.example.localization.AppLanguages.findByCode(currentLanguageCode)
                 Spacer(modifier = Modifier.height(20.dp))
                 Text("App & Astrologer Language", color = MysticGold, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 Spacer(modifier = Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showLanguagePickerDialog = true }
+                        .testTag("open_language_picker_card"),
+                    colors = CardDefaults.cardColors(containerColor = DarkCosmicCard),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, BorderGold.copy(alpha = 0.5f))
                 ) {
-                    FilterChip(
-                        selected = selectedLanguage == "en",
-                        onClick = {
-                            selectedLanguage = "en"
-                            onSetLanguage("en")
-                        },
-                        label = { Text("English (English)", fontWeight = FontWeight.SemiBold) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = DarkCosmicSurfaceVariant,
-                            selectedLabelColor = MysticGold
-                        ),
-                        modifier = Modifier.weight(1f)
-                    )
-                    FilterChip(
-                        selected = selectedLanguage == "hi",
-                        onClick = {
-                            selectedLanguage = "hi"
-                            onSetLanguage("hi")
-                        },
-                        label = { Text("हिंदी (Hindi)", fontWeight = FontWeight.SemiBold) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = DarkCosmicSurfaceVariant,
-                            selectedLabelColor = MysticGold
-                        ),
-                        modifier = Modifier.weight(1f)
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "${activeLang.nativeName} (${activeLang.englishName})",
+                                color = MysticGold,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Tap to choose from 22 Indian languages + English",
+                                color = TextSilver,
+                                fontSize = 11.sp
+                            )
+                        }
+                        Icon(imageVector = Icons.Default.Translate, contentDescription = "Change Language", tint = MysticGold)
+                    }
                 }
             }
 
@@ -662,6 +665,21 @@ fun ProfilePrivacyScreen(
                 },
                 containerColor = DarkCosmicSurface
             )
+        }
+
+        if (showLanguagePickerDialog) {
+            androidx.compose.ui.window.Dialog(
+                onDismissRequest = { showLanguagePickerDialog = false },
+                properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+            ) {
+                LanguageSelectionScreen(
+                    initialLanguageCode = currentLanguageCode,
+                    onContinue = { chosenCode ->
+                        onSetLanguage(chosenCode)
+                        showLanguagePickerDialog = false
+                    }
+                )
+            }
         }
     }
 }

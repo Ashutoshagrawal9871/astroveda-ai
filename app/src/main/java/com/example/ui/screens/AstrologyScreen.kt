@@ -65,7 +65,7 @@ fun AstrologyScreen(
                     Spacer(modifier = Modifier.width(10.dp))
                     Column {
                         Text(
-                            text = "Vedic Jyotish & Horoscope",
+                            text = "AstroVeda AI · Explore",
                             color = MysticGold,
                             fontSize = 18.sp,
                             fontWeight = FontWeight.Bold

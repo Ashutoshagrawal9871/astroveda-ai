@@ -309,7 +309,7 @@ fun TransactionHistoryScreen(
                         Text(
                             text = "• Official purchase receipts, tax invoices (GST/VAT), and payment method updates are emailed directly by Google Play to your Google Account.\n" +
                                     "• Subscriptions can be paused, modified, or cancelled anytime in Google Play Store > Payments & Subscriptions.\n" +
-                                    "• If you have any billing questions, contact support@jyotishai.com with your Google Play Order ID.",
+                                    "• If you have any billing questions, contact support@astrovedaai.com with your Google Play Order ID.",
                             color = TextMuted,
                             fontSize = 11.sp,
                             lineHeight = 15.sp

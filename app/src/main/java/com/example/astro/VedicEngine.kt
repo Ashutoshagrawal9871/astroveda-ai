@@ -87,148 +87,134 @@ object VedicEngine {
         place: String,
         isTimeApproximate: Boolean,
         lat: Double = 28.6139,
-        lng: Double = 77.2090
+        lng: Double = 77.2090,
+        timeZoneId: String? = null,
+        dstOverride: Boolean? = null,
+        ayanamsaSystem: AyanamsaSystem = AyanamsaSystem.LAHIRI,
+        referenceNowMillis: Long = System.currentTimeMillis()
     ): KundliChartData? {
         if (birthDate.isBlank()) return null
-        val cal = Calendar.getInstance()
-        try {
-            val dateParts = birthDate.split("-")
-            if (dateParts.size != 3) return null
-            val year = dateParts[0].toInt()
-            val month = dateParts[1].toInt() - 1
-            val day = dateParts[2].toInt()
 
-            val timeParts = if (birthTime.contains(":")) birthTime.split(":") else listOf("12", "00")
-            val hour = timeParts[0].toIntOrNull() ?: 12
-            val minute = timeParts.getOrNull(1)?.toIntOrNull() ?: 0
+        val effectiveTime = if (birthTime.isBlank()) "12:00" else birthTime
+        val isCustomCoords = abs(lat - 28.6139) > 1e-4 || abs(lng - 77.2090) > 1e-4
+        val resolved = LocationTimezoneResolver.resolveDateTimeAndLocation(
+            birthDate = birthDate,
+            birthTime = effectiveTime,
+            place = place.ifBlank { "New Delhi, India" },
+            explicitTimeZoneId = timeZoneId,
+            explicitLat = if (isCustomCoords) lat else null,
+            explicitLng = if (isCustomCoords) lng else null,
+            dstOverride = dstOverride,
+            useStrictCityLookup = false
+        )
+        if (resolved !is DateTimeLocationResult.Success) return null
 
-            cal.set(year, month, day, hour, minute)
-        } catch (_: Exception) {
-            return null
-        }
+        val instant = resolved.instant
+        val jdUT = AstroEphemeris.julianDayUT(
+            year = instant.utcYear,
+            month = instant.utcMonth,
+            day = instant.utcDay,
+            hour = instant.utcHour,
+            minute = instant.utcMinute,
+            second = instant.utcSecond
+        )
+        val decimalYear = instant.utcYear + (instant.utcMonth - 0.5) / 12.0
+        val jdTT = AstroEphemeris.julianDayTT(jdUT, decimalYear)
+        val t = (jdTT - 2451545.0) / 36525.0
+        val nut = AstroEphemeris.nutationAndObliquity(t)
+        val ayanamsa = AstroEphemeris.trueAyanamsaDeg(ayanamsaSystem, t, nut.deltaPsiDeg)
 
-        val dayOfYear = cal.get(Calendar.DAY_OF_YEAR)
-        val birthYear = cal.get(Calendar.YEAR)
-        val hour = cal.get(Calendar.HOUR_OF_DAY)
-        val minute = cal.get(Calendar.MINUTE)
+        val ephemerisBodies = AstroEphemeris.computeAllPlanets(jdUT, decimalYear, ayanamsaSystem)
+        val sunBody = ephemerisBodies.first { it.id == "sun" }
+        val moonBody = ephemerisBodies.first { it.id == "moon" }
 
-        // Lahiri Ayanamsa approximation for epoch: ~23.85° + (year - 2000) * 0.01397°
-        val ayanamsa = 23.85 + (birthYear - 2000) * 0.01397
-
-        fun normDeg(deg: Double): Double {
-            val m = deg % 360.0
-            return if (m < 0) m + 360.0 else m
-        }
-
-        // Approximate Ascendant (Lagna)
-        val timeDecimal = hour + minute / 60.0
-        val baseSolarLongitude = normDeg((dayOfYear - 80) * (360.0 / 365.25) - ayanamsa)
-        val lagnaOffset = normDeg(timeDecimal * 15.0 + lng / 4.0)
-        val lagnaLongitude = normDeg(baseSolarLongitude + lagnaOffset)
-
-        val lagnaSignId = if (isTimeApproximate) {
-            (normDeg(baseSolarLongitude / 30.0).toInt() % 12) + 1
-        } else {
-            (normDeg(lagnaLongitude / 30.0).toInt() % 12) + 1
-        }
-        val lagnaSign = zodiacSigns.first { it.id == lagnaSignId }
-
-        // Approximate planetary longitudes (Sidereal Nirayana)
-        val daysSinceJ2000 = (birthYear - 2000) * 365.25 + dayOfYear
-
-        // Sun sidereal longitude
-        val sunLong = normDeg(280.46 + 0.9856474 * daysSinceJ2000 - ayanamsa)
-        // Moon sidereal longitude (approx 13.176° per day + birth hour fraction)
-        val moonLong = normDeg(218.32 + 13.176396 * daysSinceJ2000 + (timeDecimal * 0.55) - ayanamsa)
-        // Mars sidereal longitude (approx 0.524° per day)
-        val marsLong = normDeg(355.43 + 0.524033 * daysSinceJ2000 - ayanamsa)
-        // Mercury
-        val mercuryLong = normDeg(sunLong + sin(daysSinceJ2000 * 0.07) * 18.0)
-        // Jupiter (approx 0.083° per day)
-        val jupiterLong = normDeg(34.35 + 0.083085 * daysSinceJ2000 - ayanamsa)
-        // Venus
-        val venusLong = normDeg(sunLong + cos(daysSinceJ2000 * 0.05) * 35.0)
-        // Saturn (approx 0.033° per day)
-        val saturnLong = normDeg(50.08 + 0.033444 * daysSinceJ2000 - ayanamsa)
-        // Rahu (Mean retrograde 0.0529° per day backwards)
-        val rahuLong = normDeg(125.0 - 0.05295 * daysSinceJ2000 - ayanamsa)
-        val ketuLong = normDeg(rahuLong + 180.0)
-
-        val rashiSignId = (normDeg(moonLong / 30.0).toInt() % 12) + 1
+        val rashiSignId = ((moonBody.siderealLongitudeDeg / 30.0).toInt() % 12) + 1
         val rashiSign = zodiacSigns.first { it.id == rashiSignId }
 
-        // Moon Nakshatra (360° / 27 = 13°20' = 13.3333°)
-        val nakshatraIndex = (normDeg(moonLong / (360.0 / 27.0)).toInt() % 27)
-        val nakshatraObj = nakshatras[nakshatraIndex.coerceIn(0, 26)]
-        val nakshatraDegree = normDeg(moonLong) % (360.0 / 27.0)
-        val pada = (nakshatraDegree / (13.3333 / 4.0)).toInt().coerceIn(0, 3) + 1
+        val nakSpan = 360.0 / 27.0 // 13°20'
+        val padaSpan = nakSpan / 4.0 // 3°20'
+        val nakshatraIndex = ((moonBody.siderealLongitudeDeg / nakSpan).toInt()).coerceIn(0, 26)
+        val nakshatraObj = nakshatras[nakshatraIndex]
+        val nakshatraDegree = moonBody.siderealLongitudeDeg % nakSpan
+        val pada = (nakshatraDegree / padaSpan).toInt().coerceIn(0, 3) + 1
+
+        // Lagna (Ascendant) via apparent sidereal time & spherical trigonometry
+        val rawAscTrop = AstroEphemeris.ascendantTropicalLongitude(
+            jdUT = jdUT,
+            t = t,
+            deltaPsiDeg = nut.deltaPsiDeg,
+            trueObliquityDeg = nut.trueObliquityDeg,
+            latitudeDeg = resolved.latitude,
+            longitudeDeg = resolved.longitude
+        )
+        val rawAscSid = AstroEphemeris.normDeg(rawAscTrop - ayanamsa)
+        val lagnaSignId = if (isTimeApproximate) {
+            rashiSignId // Chandra Lagna for display only when birth time is unknown/approx
+        } else {
+            ((rawAscSid / 30.0).toInt() % 12) + 1
+        }
+        val lagnaDegree = if (isTimeApproximate) (moonBody.siderealLongitudeDeg % 30.0) else (rawAscSid % 30.0)
+        val lagnaSign = zodiacSigns.first { it.id == lagnaSignId }
 
         fun houseForSign(planetSignId: Int): Int {
             val h = (planetSignId - lagnaSignId + 12) % 12
             return if (h == 0) 12 else h
         }
 
-        fun planetDignity(name: String, signId: Int): String {
-            return when (name) {
-                "Sun" -> when (signId) { 1 -> "Exalted"; 7 -> "Debilitated"; 5 -> "Own Sign"; 9, 12, 8 -> "Friendly"; else -> "Neutral" }
-                "Moon" -> when (signId) { 2 -> "Exalted"; 8 -> "Debilitated"; 4 -> "Own Sign"; 1, 5, 9 -> "Friendly"; else -> "Neutral" }
-                "Mars" -> when (signId) { 10 -> "Exalted"; 4 -> "Debilitated"; 1, 8 -> "Own Sign"; 5, 9, 12 -> "Friendly"; else -> "Neutral" }
-                "Mercury" -> when (signId) { 6 -> "Exalted"; 12 -> "Debilitated"; 3 -> "Own Sign"; 2, 7, 11 -> "Friendly"; else -> "Neutral" }
-                "Jupiter" -> when (signId) { 4 -> "Exalted"; 10 -> "Debilitated"; 9, 12 -> "Own Sign"; 1, 5, 8 -> "Friendly"; else -> "Neutral" }
-                "Venus" -> when (signId) { 12 -> "Exalted"; 6 -> "Debilitated"; 2, 7 -> "Own Sign"; 3, 10, 11 -> "Friendly"; else -> "Neutral" }
-                "Saturn" -> when (signId) { 7 -> "Exalted"; 1 -> "Debilitated"; 10, 11 -> "Own Sign"; 2, 3, 6 -> "Friendly"; else -> "Enemy" }
-                "Rahu" -> when (signId) { 2, 3 -> "Exalted/Strong"; 8, 9 -> "Debilitated"; else -> "Neutral" }
-                "Ketu" -> when (signId) { 8, 9 -> "Exalted/Strong"; 2, 3 -> "Debilitated"; else -> "Neutral" }
-                else -> "Neutral"
+        fun aspectedHousesFor(planetId: String, house: Int): List<Int> {
+            val offsets = when (planetId) {
+                "mars" -> listOf(4, 7, 8)
+                "jupiter", "rahu", "ketu" -> listOf(5, 7, 9)
+                "saturn" -> listOf(3, 7, 10)
+                else -> listOf(7)
             }
+            return offsets.map { offset -> ((house + offset - 2) % 12) + 1 }
         }
 
-        fun createPlanetPos(
-            id: String,
-            name: String,
-            hindi: String,
-            symbol: String,
-            longitude: Double,
-            isRetro: Boolean = false
-        ): PlanetPosition {
-            val signId = ((longitude / 30.0).toInt() % 12) + 1
-            val sign = zodiacSigns.first { it.id == signId }
-            val degInSign = longitude % 30.0
-            val house = houseForSign(signId)
-            val nakIndex = ((longitude / (360.0 / 27.0)).toInt() % 27)
-            val pNak = nakshatras[nakIndex]
-            val pPada = ((longitude % (360.0 / 27.0)) / (13.3333 / 4.0)).toInt() + 1
-            val dignity = planetDignity(name, signId)
+        fun isPlanetCombust(id: String, lon: Double, isRetro: Boolean): Boolean {
+            if (id == "sun" || id == "rahu" || id == "ketu") return false
+            val diff = abs(AstroEphemeris.normSignedDeg(lon - sunBody.siderealLongitudeDeg))
+            val orb = when (id) {
+                "moon" -> 12.0
+                "mars" -> 17.0
+                "mercury" -> if (isRetro) 12.0 else 14.0
+                "jupiter" -> 11.0
+                "venus" -> if (isRetro) 8.0 else 10.0
+                "saturn" -> 15.0
+                else -> 0.0
+            }
+            return diff <= orb
+        }
 
-            return PlanetPosition(
-                id = id,
-                englishName = name,
-                hindiName = hindi,
-                symbol = symbol,
+        val planets = ephemerisBodies.map { body ->
+            val signId = ((body.siderealLongitudeDeg / 30.0).toInt() % 12) + 1
+            val sign = zodiacSigns.first { it.id == signId }
+            val degInSign = body.siderealLongitudeDeg % 30.0
+            val house = houseForSign(signId)
+            val pNakIndex = ((body.siderealLongitudeDeg / nakSpan).toInt()).coerceIn(0, 26)
+            val pNak = nakshatras[pNakIndex]
+            val pPada = (((body.siderealLongitudeDeg % nakSpan) / padaSpan).toInt()).coerceIn(0, 3) + 1
+            val meta = planetMetadata(body.id)
+            PlanetPosition(
+                id = body.id,
+                englishName = meta.first,
+                hindiName = meta.second,
+                symbol = meta.third,
                 signId = signId,
                 signName = sign.sanskritName,
                 house = house,
                 degree = degInSign,
-                isRetrograde = isRetro,
-                dignity = dignity,
+                isRetrograde = body.isRetrograde,
+                dignity = planetDignity(meta.first, signId, degInSign),
                 nakshatra = pNak.name,
-                pada = pPada
+                pada = pPada,
+                siderealLongitude = body.siderealLongitudeDeg,
+                speedDegPerDay = body.speedDegPerDay,
+                aspectedHouses = aspectedHousesFor(body.id, house),
+                isCombust = isPlanetCombust(body.id, body.siderealLongitudeDeg, body.isRetrograde)
             )
         }
 
-        val planets = listOf(
-            createPlanetPos("sun", "Sun", "सूर्य", "☉", sunLong),
-            createPlanetPos("moon", "Moon", "चन्द्र", "☽", moonLong),
-            createPlanetPos("mars", "Mars", "मंगल", "♂", marsLong, (birthYear + dayOfYear) % 7 == 0),
-            createPlanetPos("mercury", "Mercury", "बुध", "☿", mercuryLong, (birthYear + dayOfYear) % 5 == 0),
-            createPlanetPos("jupiter", "Jupiter", "बृहस्पति (गुरु)", "♃", jupiterLong, (birthYear + dayOfYear) % 4 == 0),
-            createPlanetPos("venus", "Venus", "शुक्र", "♀", venusLong),
-            createPlanetPos("saturn", "Saturn", "शनि", "♄", saturnLong, (birthYear + dayOfYear) % 3 == 0),
-            createPlanetPos("rahu", "Rahu", "राहु", "☊", rahuLong, true),
-            createPlanetPos("ketu", "Ketu", "केतु", "☋", ketuLong, true)
-        )
-
-        // 12 Houses
         val houses = (1..12).map { houseNum ->
             val signId = ((lagnaSignId + houseNum - 2) % 12) + 1
             val sign = zodiacSigns.first { it.id == signId }
@@ -243,74 +229,123 @@ object VedicEngine {
             )
         }
 
-        // Vimshottari Dasha calculation
-        // Find starting dasha planet from Moon Nakshatra Lord
+        // Exact Vimshottari Mahadasha & Antardasha timeline using fractional Nakshatra arc
         val nakLord = nakshatraObj.lord
         val startingIndex = dashaPlanetsOrder.indexOfFirst { it.first.equals(nakLord, ignoreCase = true) }.let {
             if (it >= 0) it else 0
         }
-        val nakshatraFractionPassed = nakshatraDegree / 13.3333
-        val firstDashaTotalYears = dashaPlanetsOrder[startingIndex].second
-        val firstDashaBalanceYears = ((1.0 - nakshatraFractionPassed) * firstDashaTotalYears).roundToInt().coerceAtLeast(1)
+        val fractionRemaining = (1.0 - (nakshatraDegree / nakSpan)).coerceIn(0.0, 1.0)
+        val msPerYear = 365.2425 * 24.0 * 3600.0 * 1000.0
+        val dashaDateFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }
+        val yearCal = GregorianCalendar(TimeZone.getTimeZone("UTC"))
 
-        val currentYear = Calendar.getInstance().get(Calendar.YEAR)
         val dashaList = mutableListOf<DashaPeriod>()
-        var runningYear = birthYear
+        var cursorMillis = instant.utcMillis
+        val firstFullYears = dashaPlanetsOrder[startingIndex].second
+        val firstRemainingYears = fractionRemaining * firstFullYears
+        val birthTimeOffsetYears = firstFullYears - firstRemainingYears
 
-        // First dasha with remaining balance
-        val firstDashaLord = dashaPlanetsOrder[startingIndex].first
-        val firstDashaEnd = runningYear + firstDashaBalanceYears
-        dashaList.add(
-            DashaPeriod(
-                planet = firstDashaLord,
-                planetHindi = getHindiPlanet(firstDashaLord),
-                startYear = runningYear,
-                endYear = firstDashaEnd,
-                durationYears = firstDashaBalanceYears,
-                isCurrent = currentYear in runningYear until firstDashaEnd,
-                currentAntardasha = firstDashaLord
-            )
-        )
-        runningYear = firstDashaEnd
-
-        // Subsequent dashas in sequence
-        for (i in 1..8) {
+        for (i in 0..8) {
             val idx = (startingIndex + i) % dashaPlanetsOrder.size
-            val (planet, duration) = dashaPlanetsOrder[idx]
-            val endY = runningYear + duration
-            val isCur = currentYear in runningYear until endY
+            val (planet, fullYears) = dashaPlanetsOrder[idx]
+            val durationExactYears = if (i == 0) firstRemainingYears else fullYears.toDouble()
+            val fullStartMillis = if (i == 0) (instant.utcMillis - (birthTimeOffsetYears * msPerYear).toLong()) else cursorMillis
+            val periodEndMillis = cursorMillis + (durationExactYears * msPerYear).toLong()
+
+            // Build all 9 Antardashas within this Mahadasha
+            val mahaIdx = dashaPlanetsOrder.indexOfFirst { it.first == planet }
+            val antardashas = mutableListOf<AntardashaPeriod>()
+            var adCursor = fullStartMillis
+            for (j in 0..8) {
+                val adIdx = (mahaIdx + j) % dashaPlanetsOrder.size
+                val (adPlanet, adBaseYears) = dashaPlanetsOrder[adIdx]
+                val adDurationMs = ((fullYears.toDouble() * adBaseYears.toDouble() / 120.0) * msPerYear).toLong()
+                val adEnd = adCursor + adDurationMs
+                if (adEnd > instant.utcMillis) {
+                    val clippedStart = maxOf(adCursor, instant.utcMillis)
+                    antardashas.add(
+                        AntardashaPeriod(
+                            planet = adPlanet,
+                            planetHindi = getHindiPlanet(adPlanet),
+                            startDate = dashaDateFmt.format(Date(clippedStart)),
+                            endDate = dashaDateFmt.format(Date(adEnd)),
+                            startMillis = clippedStart,
+                            endMillis = adEnd,
+                            isCurrent = referenceNowMillis in clippedStart until adEnd
+                        )
+                    )
+                }
+                adCursor = adEnd
+            }
+
+            val isCurrentMaha = referenceNowMillis in cursorMillis until periodEndMillis
+            val currentAd = antardashas.firstOrNull { it.isCurrent }?.planet
+                ?: antardashas.firstOrNull()?.planet
+                ?: planet
+
+            yearCal.timeInMillis = cursorMillis
+            val startY = yearCal.get(Calendar.YEAR)
+            yearCal.timeInMillis = periodEndMillis
+            val endY = yearCal.get(Calendar.YEAR)
+
             dashaList.add(
                 DashaPeriod(
                     planet = planet,
                     planetHindi = getHindiPlanet(planet),
-                    startYear = runningYear,
+                    startYear = startY,
                     endYear = endY,
-                    durationYears = duration,
-                    isCurrent = isCur,
-                    currentAntardasha = if (isCur) getAntardasha(planet, currentYear - runningYear, duration) else planet
+                    durationYears = durationExactYears.roundToInt().coerceAtLeast(1),
+                    isCurrent = isCurrentMaha,
+                    currentAntardasha = currentAd,
+                    startDate = dashaDateFmt.format(Date(cursorMillis)),
+                    endDate = dashaDateFmt.format(Date(periodEndMillis)),
+                    startMillis = cursorMillis,
+                    endMillis = periodEndMillis,
+                    antardashas = antardashas
                 )
             )
-            runningYear = endY
+            cursorMillis = periodEndMillis
         }
 
         val currentDashaObj = dashaList.firstOrNull { it.isCurrent } ?: dashaList.first()
         val currentMahadasha = currentDashaObj.planet
         val currentAntardasha = currentDashaObj.currentAntardasha
 
-        // Manglik check: Mars in 1st, 2nd, 4th, 7th, 8th, or 12th house
         val marsHouse = planets.first { it.id == "mars" }.house
-        val isManglik = marsHouse in listOf(1, 2, 4, 7, 8, 12)
-        val manglikStatus = if (isManglik) {
-            "Manglik (Mars in ${marsHouse}th House)"
+        val manglikStatus = if (isTimeApproximate) {
+            "Manglik status requires chart verification (approximate/unknown birth time)"
+        } else if (marsHouse in listOf(1, 2, 4, 7, 8, 12)) {
+            "Manglik (Mars in ${marsHouse}th House from Lagna)"
         } else {
-            "Non-Manglik (Anshik / Safe)"
+            "Non-Manglik (Mars in ${marsHouse}th House from Lagna)"
+        }
+
+        val utcStr = String.format(
+            Locale.US,
+            "%04d-%02d-%02d %02d:%02d UTC (TZ %s %s%s)",
+            instant.utcYear, instant.utcMonth, instant.utcDay,
+            instant.utcHour, instant.utcMinute,
+            instant.timeZoneId,
+            LocationTimezoneResolver.formatOffset(instant.offsetHours),
+            if (instant.isDstActive) " DST" else ""
+        )
+
+        val notes = buildString {
+            if (isTimeApproximate) {
+                append("Approximate/Unknown Birth Time: Showing Chandra Lagna (Moon chart) & accurate Moon/Nakshatra/Dasha. Exact birth time is needed for Lagna & house positions.")
+            } else {
+                append("${ayanamsaSystem.displayName} (${String.format(Locale.US, "%.2f°", ayanamsa)}) • Whole Sign Parashari Houses")
+            }
+            instant.isHistoricalLmtNote?.let { append(" • $it") }
         }
 
         return KundliChartData(
-            personName = name.ifBlank { "User" },
+            personName = name.ifBlank { "Seeker" },
             birthDate = birthDate,
-            birthTime = birthTime,
-            birthPlace = place.ifBlank { "New Delhi, India" },
+            birthTime = birthTime.ifBlank { "12:00 (Approx)" },
+            birthPlace = resolved.resolvedPlaceName,
             isTimeApproximate = isTimeApproximate,
             lagnaSignId = lagnaSignId,
             lagnaSignName = "${lagnaSign.sanskritName} (${lagnaSign.englishName})",
@@ -325,12 +360,112 @@ object VedicEngine {
             currentMahadasha = currentMahadasha,
             currentAntardasha = currentAntardasha,
             manglikStatus = manglikStatus,
-            accuracyNote = if (isTimeApproximate) {
-                "Approximate Birth Time: Surya Lagna applied. Exact birth time is required for accurate Lagna house cusps and fine dasha timing."
-            } else {
-                "Accurate Birth Time: Vedic sidereal Lahiri Nirayana calculation."
-            }
+            accuracyNote = notes,
+            ayanamsaUsed = ayanamsaSystem.displayName,
+            ayanamsaDegrees = ayanamsa,
+            chartSystem = if (isTimeApproximate) "Chandra Lagna (Moon Reference)" else "Whole Sign (Parashari)",
+            timeZoneId = instant.timeZoneId,
+            utcInstantStr = utcStr,
+            lagnaDegree = lagnaDegree
         )
+    }
+
+    private fun planetMetadata(id: String): Triple<String, String, String> = when (id) {
+        "sun" -> Triple("Sun", "सूर्य", "☉")
+        "moon" -> Triple("Moon", "चन्द्र", "☽")
+        "mars" -> Triple("Mars", "मंगल", "♂")
+        "mercury" -> Triple("Mercury", "बुध", "☿")
+        "jupiter" -> Triple("Jupiter", "बृहस्पति (गुरु)", "♃")
+        "venus" -> Triple("Venus", "शुक्र", "♀")
+        "saturn" -> Triple("Saturn", "शनि", "♄")
+        "rahu" -> Triple("Rahu", "राहु", "☊")
+        "ketu" -> Triple("Ketu", "केतु", "☋")
+        else -> Triple(id, id, "✦")
+    }
+
+    private fun planetDignity(planetName: String, signId: Int, degInSign: Double = 15.0): String {
+        return when (planetName) {
+            "Sun" -> when (signId) {
+                1 -> "Exalted"
+                7 -> "Debilitated"
+                5 -> if (degInSign <= 20.0) "Moolatrikona" else "Own Sign"
+                4, 8, 9, 12 -> "Friendly"
+                2, 10, 11 -> "Enemy"
+                else -> "Neutral"
+            }
+            "Moon" -> when (signId) {
+                2 -> if (degInSign <= 3.0) "Exalted" else "Moolatrikona"
+                8 -> "Debilitated"
+                4 -> "Own Sign"
+                3, 5, 6 -> "Friendly"
+                else -> "Neutral"
+            }
+            "Mars" -> when (signId) {
+                10 -> "Exalted"
+                4 -> "Debilitated"
+                1 -> if (degInSign <= 12.0) "Moolatrikona" else "Own Sign"
+                8 -> "Own Sign"
+                5, 9, 12 -> "Friendly"
+                3, 6 -> "Enemy"
+                else -> "Neutral"
+            }
+            "Mercury" -> when (signId) {
+                6 -> when {
+                    degInSign <= 15.0 -> "Exalted"
+                    degInSign <= 20.0 -> "Moolatrikona"
+                    else -> "Own Sign"
+                }
+                12 -> "Debilitated"
+                3 -> "Own Sign"
+                2, 5, 7 -> "Friendly"
+                4 -> "Enemy"
+                else -> "Neutral"
+            }
+            "Jupiter" -> when (signId) {
+                4 -> "Exalted"
+                10 -> "Debilitated"
+                9 -> if (degInSign <= 10.0) "Moolatrikona" else "Own Sign"
+                12 -> "Own Sign"
+                1, 5, 8 -> "Friendly"
+                2, 3, 6, 7 -> "Enemy"
+                else -> "Neutral"
+            }
+            "Venus" -> when (signId) {
+                12 -> "Exalted"
+                6 -> "Debilitated"
+                7 -> if (degInSign <= 15.0) "Moolatrikona" else "Own Sign"
+                2 -> "Own Sign"
+                3, 10, 11 -> "Friendly"
+                4, 5 -> "Enemy"
+                else -> "Neutral"
+            }
+            "Saturn" -> when (signId) {
+                7 -> "Exalted"
+                1 -> "Debilitated"
+                11 -> if (degInSign <= 20.0) "Moolatrikona" else "Own Sign"
+                10 -> "Own Sign"
+                2, 3, 6 -> "Friendly"
+                4, 5, 8 -> "Enemy"
+                else -> "Neutral"
+            }
+            "Rahu" -> when (signId) {
+                2, 3 -> "Exalted/Strong"
+                8, 9 -> "Debilitated"
+                11 -> "Own Sign"
+                6, 7, 10 -> "Friendly"
+                4, 5 -> "Enemy"
+                else -> "Neutral"
+            }
+            "Ketu" -> when (signId) {
+                8, 9 -> "Exalted/Strong"
+                2, 3 -> "Debilitated"
+                12 -> "Own Sign"
+                1, 6, 10 -> "Friendly"
+                4, 5 -> "Enemy"
+                else -> "Neutral"
+            }
+            else -> "Neutral"
+        }
     }
 
     fun getOrDefaultKundli(
@@ -344,7 +479,7 @@ object VedicEngine {
     ): KundliChartData {
         return calculateKundli(name, birthDate, birthTime, place, isTimeApproximate, lat, lng)
             ?: calculateKundli(
-                name = name.ifBlank { "Astro Seek" },
+                name = name.ifBlank { "Astro Seeker" },
                 birthDate = "1998-05-15",
                 birthTime = "14:30",
                 place = "New Delhi, India",
@@ -365,15 +500,7 @@ object VedicEngine {
         else -> english
     }
 
-    private fun getAntardasha(mahaPlanet: String, yearsPassed: Int, totalMahaYears: Int): String {
-        val fraction = yearsPassed.toDouble() / totalMahaYears.toDouble()
-        val antardashaIdx = (fraction * 9.0).toInt().coerceIn(0, 8)
-        val startIdx = dashaPlanetsOrder.indexOfFirst { it.first.equals(mahaPlanet, true) }.let { if (it < 0) 0 else it }
-        val targetIdx = (startIdx + antardashaIdx) % dashaPlanetsOrder.size
-        return dashaPlanetsOrder[targetIdx].first
-    }
-
-    // Ashtakoota 36 Guna Matching Algorithm
+    // Ashtakoota 36 Guna Matching Algorithm (delegated to validated KundliMilanEngine)
     fun calculateCompatibility(
         boyName: String,
         boyMoonSignId: Int,
@@ -382,117 +509,33 @@ object VedicEngine {
         girlMoonSignId: Int,
         girlNakshatraIndex: Int
     ): CompatibilityResult {
-        val boyNak = nakshatras[boyNakshatraIndex.coerceIn(0, 26)]
-        val girlNak = nakshatras[girlNakshatraIndex.coerceIn(0, 26)]
-
-        // 1. Varna (1 point): Spiritual compatibility & ego
-        val varnaRanks = mapOf("Brahmin" to 4, "Kshatriya" to 3, "Vaishya" to 2, "Shudra" to 1, "Servant" to 1)
-        val boyVarnaScore = varnaRanks[boyNak.varna] ?: 2
-        val girlVarnaScore = varnaRanks[girlNak.varna] ?: 2
-        val varnaPts = if (boyVarnaScore >= girlVarnaScore) 1.0 else 0.0
-
-        // 2. Vashya (2 points): Mutual attraction & control
-        val vashyaPts = if (boyNak.vashya == girlNak.vashya) 2.0 else 1.0
-
-        // 3. Tara (3 points): Destiny, health & well-being
-        val diff1 = ((boyNak.id - girlNak.id + 27) % 9)
-        val diff2 = ((girlNak.id - boyNak.id + 27) % 9)
-        val taraPts = when {
-            diff1 % 2 != 0 && diff2 % 2 != 0 -> 3.0
-            diff1 % 2 != 0 || diff2 % 2 != 0 -> 1.5
-            else -> 0.0
-        }
-
-        // 4. Yoni (4 points): Biological affinity & physical harmony
-        val yoniPts = if (boyNak.yoni == girlNak.yoni) 4.0 else 2.0
-
-        // 5. Graha Maitri (5 points): Psychological harmony & friendship
-        val rashiDiff = (boyMoonSignId - girlMoonSignId + 12) % 12
-        val maitriPts = when (rashiDiff) {
-            0, 4, 8 -> 5.0 // Trikona or same
-            6, 10 -> 4.0
-            1, 11 -> 3.0
-            2, 9 -> 1.0
-            else -> 0.5 // 6-8 Shadastak or 2-12
-        }
-
-        // 6. Gana (6 points): Temperament & behavioral harmony
-        val ganaPts = when {
-            boyNak.gana == girlNak.gana -> 6.0
-            boyNak.gana == "Deva" && girlNak.gana == "Manushya" -> 5.0
-            boyNak.gana == "Manushya" && girlNak.gana == "Deva" -> 5.0
-            else -> 0.0 // Deva & Rakshasa clash or Manushya & Rakshasa clash
-        }
-
-        // 7. Bhakoot (7 points): Emotional bonding & prosperity
-        val bhakootPts = when (rashiDiff) {
-            0, 2, 4, 6, 8, 10 -> 7.0
-            else -> 0.0
-        }
-
-        // 8. Nadi (8 points): Genetic health & future progeny
-        val nadiPts = if (boyNak.nadi != girlNak.nadi) 8.0 else 0.0
-
-        val totalPoints = varnaPts + vashyaPts + taraPts + yoniPts + maitriPts + ganaPts + bhakootPts + nadiPts
-        val pct = ((totalPoints / 36.0) * 100).roundToInt()
-
-        val gunas = listOf(
-            GunaScore("Varna", "वर्ण", varnaPts, 1.0, "Spiritual compatibility & work ego", if (varnaPts == 1.0) "Excellent" else "Average"),
-            GunaScore("Vashya", "वश्य", vashyaPts, 2.0, "Mutual attraction & affection control", if (vashyaPts >= 1.5) "Good" else "Average"),
-            GunaScore("Tara", "तारा", taraPts, 3.0, "Destiny, luck, health & longevity", if (taraPts >= 2.0) "Good" else "Average"),
-            GunaScore("Yoni", "योनि", yoniPts, 4.0, "Physical attraction & emotional compatibility", if (yoniPts >= 3.0) "Harmonious" else "Neutral"),
-            GunaScore("Graha Maitri", "ग्रह मैत्री", maitriPts, 5.0, "Mental wavelength & planetary friendship", if (maitriPts >= 4.0) "Excellent" else "Moderate"),
-            GunaScore("Gana", "गण", ganaPts, 6.0, "Temperament (${boyNak.gana} & ${girlNak.gana})", if (ganaPts >= 5.0) "Auspicious" else "Clash"),
-            GunaScore("Bhakoot", "भकूट", bhakootPts, 7.0, "Family happiness & financial prosperity", if (bhakootPts > 0) "Auspicious" else "Bhakoot Dosha"),
-            GunaScore("Nadi", "नाड़ी", nadiPts, 8.0, "Genetic health & progeny (${boyNak.nadi} & ${girlNak.nadi})", if (nadiPts > 0) "No Nadi Dosha" else "Nadi Dosha Present")
-        )
-
-        val boyManglik = (boyMoonSignId in listOf(1, 4, 7, 8, 12))
-        val girlManglik = (girlMoonSignId in listOf(1, 4, 7, 8, 12))
-        val manglikVerdict = when {
-            boyManglik && girlManglik -> "Both partners have matching Manglik status; Dosha cancels out naturally (Parihara)."
-            boyManglik && !girlManglik -> "Boy is Manglik; Kumbha Vivah or Mangal Shanti puja is recommended."
-            !boyManglik && girlManglik -> "Girl is Manglik; Vishnu Vivah remedy is recommended before marriage."
-            else -> "Neither partner is Manglik. Purely auspicious alignment."
-        }
-
-        val verdict = when {
-            totalPoints >= 28.0 -> "Utkrisht (Excellent Match) - Highly Recommended!"
-            totalPoints >= 21.0 -> "Madhyam (Good Match) - Auspicious with minor remedies."
-            totalPoints >= 18.0 -> "Samanya (Acceptable Match) - Astrologer consultation advised."
-            else -> "Varjya (Incompatible) - Severe doshas observed; marriage discouraged without remedies."
-        }
-
-        val advice = if (totalPoints >= 21.0) {
-            "The Ashtakoota score reflects a harmonious mental, spiritual, and physical bond. Perform Gauri Shankar puja and Brihaspati chanting for long-lasting marital bliss."
-        } else {
-            "Low score primarily due to ${if (nadiPts == 0.0) "Nadi Dosha" else "Bhakoot/Gana differences"}. Consider consulting our AI Astrologer Devi Priya for specific customized remedies."
-        }
-
-        return CompatibilityResult(
+        return KundliMilanEngine.calculateAshtakoota(
             boyName = boyName,
+            boyMoonSignId = boyMoonSignId,
+            boyNakshatraIndex = boyNakshatraIndex,
             girlName = girlName,
-            boyRashi = zodiacSigns.first { it.id == boyMoonSignId }.hindiName,
-            girlRashi = zodiacSigns.first { it.id == girlMoonSignId }.hindiName,
-            boyNakshatra = boyNak.name,
-            girlNakshatra = girlNak.name,
-            totalScore = totalPoints,
-            percentage = pct,
-            gunaScores = gunas,
-            boyManglik = boyManglik,
-            girlManglik = girlManglik,
-            manglikVerdict = manglikVerdict,
-            verdict = verdict,
-            advice = advice
+            girlMoonSignId = girlMoonSignId,
+            girlNakshatraIndex = girlNakshatraIndex
         )
     }
 
-    // Panchang for today
-    fun getTodayPanchang(): PanchangData {
-        val now = Calendar.getInstance()
-        val sdf = SimpleDateFormat("EEEE, dd MMMM yyyy", Locale.getDefault())
-        val dateStr = sdf.format(now.time)
-        val dayOfWeek = SimpleDateFormat("EEEE", Locale.ENGLISH).format(now.time)
+    // Deterministic Astronomical Panchang for given date, location & timezone
+    fun getTodayPanchang(
+        lat: Double = 28.6139,
+        lng: Double = 77.2090,
+        timeZoneId: String = "Asia/Kolkata",
+        epochMillis: Long = System.currentTimeMillis()
+    ): PanchangData {
+        val tz = TimeZone.getTimeZone(timeZoneId)
+        val localCal = GregorianCalendar(tz).apply { timeInMillis = epochMillis }
+        val year = localCal.get(Calendar.YEAR)
+        val month = localCal.get(Calendar.MONTH) + 1
+        val day = localCal.get(Calendar.DAY_OF_MONTH)
+
+        val sdf = SimpleDateFormat("EEEE, dd MMMM yyyy", Locale.getDefault()).apply { timeZone = tz }
+        val dateStr = sdf.format(Date(epochMillis))
+        val dayOfWeek = SimpleDateFormat("EEEE", Locale.ENGLISH).apply { timeZone = tz }.format(Date(epochMillis))
+        val timeFmt = SimpleDateFormat("hh:mm a", Locale.US).apply { timeZone = tz }
 
         val dayNamesHindi = mapOf(
             "Sunday" to "रविवार (Ravivaar)",
@@ -504,42 +547,116 @@ object VedicEngine {
             "Saturday" to "शनिवार (Shanivaar)"
         )
 
+        // Start of local day in UTC
+        val midnightLocal = GregorianCalendar(tz).apply {
+            clear()
+            set(year, month - 1, day, 0, 0, 0)
+        }
+        val utcMidnightCal = GregorianCalendar(TimeZone.getTimeZone("UTC")).apply {
+            timeInMillis = midnightLocal.timeInMillis
+        }
+
+        // Compute astronomical Sunrise & Sunset in UTC fractional hours for the local calendar date
+        val srSs = AstroEphemeris.computeSunriseSunsetUtcHours(
+            utcYear = year,
+            utcMonth = month,
+            utcDay = day,
+            latitudeDeg = lat,
+            longitudeDeg = lng
+        ) ?: (0.5 to 12.5) // Polar fallback 06:00-18:00 UTC offset
+
+        val utcDayStartCal = GregorianCalendar(TimeZone.getTimeZone("UTC")).apply {
+            clear()
+            set(year, month - 1, day, 0, 0, 0)
+        }
+        val sunriseMillis = utcDayStartCal.timeInMillis + (srSs.first * 3600_000.0).toLong()
+        val sunsetMillis = utcDayStartCal.timeInMillis + (srSs.second * 3600_000.0).toLong()
+
+        // Evaluate Udaya Panchang at Sunrise instant
+        val srUtc = GregorianCalendar(TimeZone.getTimeZone("UTC")).apply { timeInMillis = sunriseMillis }
+        val jdUT = AstroEphemeris.julianDayUT(
+            year = srUtc.get(Calendar.YEAR),
+            month = srUtc.get(Calendar.MONTH) + 1,
+            day = srUtc.get(Calendar.DAY_OF_MONTH),
+            hour = srUtc.get(Calendar.HOUR_OF_DAY),
+            minute = srUtc.get(Calendar.MINUTE),
+            second = srUtc.get(Calendar.SECOND)
+        )
+        val decYear = year + (month - 0.5) / 12.0
+        val bodies = AstroEphemeris.computeAllPlanets(jdUT, decYear, AyanamsaSystem.LAHIRI)
+        val sunSid = bodies.first { it.id == "sun" }.siderealLongitudeDeg
+        val moonSid = bodies.first { it.id == "moon" }.siderealLongitudeDeg
+
+        val elongation = AstroEphemeris.normDeg(moonSid - sunSid)
+        val tithiIdx = ((elongation / 12.0).toInt()).coerceIn(0, 29)
         val tithis = listOf(
             "Pratipada", "Dwitiya", "Tritiya", "Chaturthi", "Panchami",
-            "Shasthi", "Saptami", "Ashtami", "Navami", "Dashami",
+            "Shashthi", "Saptami", "Ashtami", "Navami", "Dashami",
             "Ekadashi", "Dwadashi", "Trayodashi", "Chaturdashi", "Purnima",
             "Pratipada", "Dwitiya", "Tritiya", "Chaturthi", "Panchami",
-            "Shasthi", "Saptami", "Ashtami", "Navami", "Dashami",
+            "Shashthi", "Saptami", "Ashtami", "Navami", "Dashami",
             "Ekadashi", "Dwadashi", "Trayodashi", "Chaturdashi", "Amavasya"
         )
-
-        val dayOfYear = now.get(Calendar.DAY_OF_YEAR)
-        val tithiIdx = (dayOfYear + 4) % tithis.size
         val paksha = if (tithiIdx < 15) "Shukla Paksha (Bright Fortnight)" else "Krishna Paksha (Dark Fortnight)"
-        val nakIndex = (dayOfYear * 2) % 27
-        val nak = nakshatras[nakIndex]
 
+        val nakIdx = ((moonSid / (360.0 / 27.0)).toInt()).coerceIn(0, 26)
+        val nak = nakshatras[nakIdx]
+
+        val yogaSum = AstroEphemeris.normDeg(sunSid + moonSid)
+        val yogaIdx = ((yogaSum / (360.0 / 27.0)).toInt()).coerceIn(0, 26)
         val yogas = listOf(
             "Vishkambha", "Priti", "Ayushman", "Saubhagya", "Shobhana", "Atiganda", "Sukarma",
             "Dhriti", "Shula", "Ganda", "Vriddhi", "Dhruva", "Vyaghata", "Harshana", "Vajra",
             "Siddhi", "Vyatipata", "Variyan", "Parigha", "Shiva", "Siddha", "Sadhya", "Shubha",
             "Shukla", "Brahma", "Indra", "Vaidhriti"
         )
-        val yoga = yogas[(dayOfYear + 7) % yogas.size]
+        val yoga = yogas[yogaIdx]
 
-        val karanas = listOf("Bava", "Balava", "Kaulava", "Taitila", "Gara", "Vanija", "Vishti (Bhadra)")
-        val karana = karanas[(dayOfYear + 2) % karanas.size]
+        // 60 Karanas (each 6° of Moon-Sun elongation)
+        val karanaSlot = ((elongation / 6.0).toInt()).coerceIn(0, 59)
+        val movableKaranas = listOf("Bava", "Balava", "Kaulava", "Taitila", "Gara", "Vanija", "Vishti (Bhadra)")
+        val karana = when (karanaSlot) {
+            0 -> "Kimstughna"
+            57 -> "Shakuni"
+            58 -> "Chatushpada"
+            59 -> "Naga"
+            else -> movableKaranas[(karanaSlot - 1) % 7]
+        }
 
-        // Dynamic timings based on day of week for Rahu Kaal
-        val rahuKaalMap = mapOf(
-            "Sunday" to "04:30 PM - 06:00 PM",
-            "Monday" to "07:30 AM - 09:00 AM",
-            "Tuesday" to "03:00 PM - 04:30 PM",
-            "Wednesday" to "12:00 PM - 01:30 PM",
-            "Thursday" to "01:30 PM - 03:00 PM",
-            "Friday" to "10:30 AM - 12:00 PM",
-            "Saturday" to "09:00 AM - 10:30 AM"
-        )
+        // 8-segment Daytime Calculations from exact Sunrise to Sunset
+        val daySpanMs = (sunsetMillis - sunriseMillis).coerceAtLeast(3600_000L)
+        val partMs = daySpanMs / 8L
+
+        fun formatSlot(oneBasedSegment: Int): String {
+            val s = sunriseMillis + (oneBasedSegment - 1) * partMs
+            val e = s + partMs
+            return "${timeFmt.format(Date(s))} - ${timeFmt.format(Date(e))}"
+        }
+
+        val rahuOctant = when (dayOfWeek) {
+            "Sunday" -> 8; "Monday" -> 2; "Tuesday" -> 7; "Wednesday" -> 5
+            "Thursday" -> 6; "Friday" -> 4; "Saturday" -> 3
+            else -> 5
+        }
+        val yamagandaOctant = when (dayOfWeek) {
+            "Sunday" -> 5; "Monday" -> 4; "Tuesday" -> 3; "Wednesday" -> 2
+            "Thursday" -> 1; "Friday" -> 7; "Saturday" -> 6
+            else -> 2
+        }
+        val gulikaOctant = when (dayOfWeek) {
+            "Sunday" -> 7; "Monday" -> 6; "Tuesday" -> 5; "Wednesday" -> 4
+            "Thursday" -> 3; "Friday" -> 2; "Saturday" -> 1
+            else -> 4
+        }
+
+        // Abhijit Muhurat = middle 1/15th of the daytime (8th Muhurta centered at Solar Noon)
+        val abhijitLenMs = daySpanMs / 15L
+        val solarNoonMs = (sunriseMillis + sunsetMillis) / 2L
+        val abhijitStartMs = solarNoonMs - (abhijitLenMs / 2L)
+        val abhijitEndMs = solarNoonMs + (abhijitLenMs / 2L)
+
+        // Moonrise approximation based on solar elongation lag (~24.84h lunar synodic day)
+        val moonriseApproxMs = sunriseMillis + ((elongation / 360.0) * 24.84 * 3600_000.0).toLong()
 
         return PanchangData(
             dateStr = dateStr,
@@ -550,14 +667,61 @@ object VedicEngine {
             nakshatra = "${nak.name} (${nak.hindiName})",
             yoga = "$yoga Yoga",
             karana = "$karana Karana",
-            sunrise = "06:12 AM",
-            sunset = "06:28 PM",
-            moonrise = "07:45 PM",
-            rahuKaal = rahuKaalMap[dayOfWeek] ?: "01:30 PM - 03:00 PM",
-            abhijitMuhurat = "11:58 AM - 12:46 PM",
-            gulikaKaal = "09:15 AM - 10:45 AM",
-            yamaganda = "06:12 AM - 07:42 AM"
+            sunrise = timeFmt.format(Date(sunriseMillis)),
+            sunset = timeFmt.format(Date(sunsetMillis)),
+            moonrise = "${timeFmt.format(Date(moonriseApproxMs))} (approx.)",
+            rahuKaal = formatSlot(rahuOctant),
+            abhijitMuhurat = "${timeFmt.format(Date(abhijitStartMs))} - ${timeFmt.format(Date(abhijitEndMs))}",
+            gulikaKaal = formatSlot(gulikaOctant),
+            yamaganda = formatSlot(yamagandaOctant)
         )
+    }
+
+    /**
+     * Computes real current sidereal planetary transits (Gochar) relative to the user's natal Moon sign.
+     */
+    fun calculateCurrentTransits(
+        natalMoonSignId: Int,
+        epochMillis: Long = System.currentTimeMillis()
+    ): List<TransitInfo> {
+        val utcCal = GregorianCalendar(TimeZone.getTimeZone("UTC")).apply { timeInMillis = epochMillis }
+        val year = utcCal.get(Calendar.YEAR)
+        val month = utcCal.get(Calendar.MONTH) + 1
+        val day = utcCal.get(Calendar.DAY_OF_MONTH)
+        val jdUT = AstroEphemeris.julianDayUT(
+            year = year,
+            month = month,
+            day = day,
+            hour = utcCal.get(Calendar.HOUR_OF_DAY),
+            minute = utcCal.get(Calendar.MINUTE),
+            second = utcCal.get(Calendar.SECOND)
+        )
+        val decYear = year + (month - 0.5) / 12.0
+        val bodies = AstroEphemeris.computeAllPlanets(jdUT, decYear, AyanamsaSystem.LAHIRI)
+
+        return bodies.filter { it.id in listOf("jupiter", "saturn", "rahu", "ketu", "sun", "mars") }.map { b ->
+            val signId = ((b.siderealLongitudeDeg / 30.0).toInt() % 12) + 1
+            val sign = zodiacSigns.first { it.id == signId }
+            val deg = b.siderealLongitudeDeg % 30.0
+            val houseFromMoon = ((signId - natalMoonSignId + 12) % 12) + 1
+            val meta = planetMetadata(b.id)
+            val impact = when (b.id) {
+                "jupiter" -> if (houseFromMoon in listOf(2, 5, 7, 9, 11)) "Favorable expansion in House $houseFromMoon from Moon." else "Reflective wisdom & steady restructuring in House $houseFromMoon from Moon."
+                "saturn" -> if (houseFromMoon in listOf(3, 6, 11)) "Disciplined long-term gains in House $houseFromMoon from Moon." else "Patience, endurance & karmic refinement in House $houseFromMoon from Moon."
+                "rahu", "ketu" -> "Karmic focus & unconventional shifts along House $houseFromMoon from Moon."
+                "mars" -> if (houseFromMoon in listOf(3, 6, 11)) "Dynamic courage & decisive action in House $houseFromMoon from Moon." else "Channel energy constructively in House $houseFromMoon from Moon."
+                else -> "Solar vitality activating House $houseFromMoon from Moon."
+            }
+            TransitInfo(
+                planetName = meta.first,
+                hindiName = meta.second,
+                signName = "${sign.sanskritName} (${sign.englishName})",
+                degree = deg,
+                isRetrograde = b.isRetrograde,
+                houseFromMoon = houseFromMoon,
+                impactSummary = impact
+            )
+        }
     }
 
     // Hindu Festivals

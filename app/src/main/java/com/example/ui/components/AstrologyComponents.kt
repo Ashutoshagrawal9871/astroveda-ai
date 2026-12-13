@@ -2,12 +2,13 @@ package com.example.ui.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -148,72 +149,111 @@ fun PlanetPlacementRow(planet: PlanetPosition) {
 
 @Composable
 fun DashaTimelineView(dashas: List<DashaPeriod>) {
+    var expandedMahaIndex by remember { mutableIntStateOf(dashas.indexOfFirst { it.isCurrent }.coerceAtLeast(0)) }
+
     Column(modifier = Modifier.fillMaxWidth()) {
         Text(
-            text = "Vimshottari Dasha Periods (120-Year Cycle)",
+            text = "Vimshottari Mahadasha & Antardasha Timeline",
             color = MysticGold,
             fontSize = 14.sp,
             fontWeight = FontWeight.Bold
         )
+        Text(
+            text = "Tap any Mahadasha to view Antardasha sub-periods & exact dates.",
+            color = TextMuted,
+            fontSize = 11.sp
+        )
         Spacer(modifier = Modifier.height(8.dp))
 
-        dashas.forEach { dasha ->
+        dashas.forEachIndexed { idx, dasha ->
+            val isExpanded = expandedMahaIndex == idx
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 3.dp),
+                    .padding(vertical = 3.dp)
+                    .clickable { expandedMahaIndex = if (isExpanded) -1 else idx },
                 colors = CardDefaults.cardColors(
                     containerColor = if (dasha.isCurrent) DarkCosmicSurfaceVariant else DarkCosmicCard
                 ),
-                shape = RoundedCornerShape(8.dp),
+                shape = RoundedCornerShape(10.dp),
                 border = if (dasha.isCurrent) CardDefaults.outlinedCardBorder().copy(brush = androidx.compose.ui.graphics.SolidColor(MysticGold)) else null
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (dasha.isCurrent) {
-                            Icon(
-                                imageVector = Icons.Default.Stars,
-                                contentDescription = "Current Dasha",
-                                tint = MysticGold,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                        }
-                        Column {
-                            Text(
-                                text = "${dasha.planet} (${dasha.planetHindi})",
-                                color = if (dasha.isCurrent) MysticGold else TextGold,
-                                fontSize = 13.sp,
-                                fontWeight = if (dasha.isCurrent) FontWeight.Bold else FontWeight.Medium
-                            )
+                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                             if (dasha.isCurrent) {
-                                Text(
-                                    text = "Current Antardasha: ${dasha.currentAntardasha}",
-                                    color = SaffronOrange,
-                                    fontSize = 11.sp
+                                Icon(
+                                    imageVector = Icons.Default.Stars,
+                                    contentDescription = "Current Dasha",
+                                    tint = MysticGold,
+                                    modifier = Modifier.size(18.dp)
                                 )
+                                Spacer(modifier = Modifier.width(6.dp))
                             }
+                            Column {
+                                Text(
+                                    text = "${dasha.planet} (${dasha.planetHindi})",
+                                    color = if (dasha.isCurrent) MysticGold else TextGold,
+                                    fontSize = 13.sp,
+                                    fontWeight = if (dasha.isCurrent) FontWeight.Bold else FontWeight.Medium
+                                )
+                                if (dasha.isCurrent) {
+                                    Text(
+                                        text = "Active Antardasha: ${dasha.currentAntardasha}",
+                                        color = SaffronOrange,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                            }
+                        }
+
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(
+                                text = if (dasha.startDate.isNotBlank() && dasha.endDate.isNotBlank())
+                                    "${dasha.startDate} → ${dasha.endDate}"
+                                else
+                                    "${dasha.startYear} - ${dasha.endYear}",
+                                color = TextSilver,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "${dasha.durationYears} yrs · ${if (isExpanded) "Hide ▲" else "Sub-periods ▼"}",
+                                color = TextMuted,
+                                fontSize = 10.sp
+                            )
                         }
                     }
 
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text(
-                            text = "${dasha.startYear} - ${dasha.endYear}",
-                            color = TextSilver,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = "${dasha.durationYears} Years",
-                            color = TextMuted,
-                            fontSize = 10.sp
-                        )
+                    if (isExpanded && dasha.antardashas.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        HorizontalDivider(color = BorderSubtle)
+                        Spacer(modifier = Modifier.height(6.dp))
+                        dasha.antardashas.forEach { ad ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 3.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "• ${dasha.planet} / ${ad.planet} (${ad.planetHindi})",
+                                    color = if (ad.isCurrent) SaffronOrange else TextSilver,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (ad.isCurrent) FontWeight.Bold else FontWeight.Normal
+                                )
+                                Text(
+                                    text = "${ad.startDate} → ${ad.endDate}",
+                                    color = if (ad.isCurrent) MysticGold else TextMuted,
+                                    fontSize = 10.sp
+                                )
+                            }
+                        }
                     }
                 }
             }
